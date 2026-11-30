@@ -6,8 +6,9 @@
   números o símbolos.
 - Se rechazan las que contienen el email o el nombre de la persona.
 - Se rechazan las que aparecen en filtraciones públicas (Pwned Passwords, con k-anonimato).
+- Se guardan solo como hash Argon2id (`argon2-cffi`, parámetros por defecto de la biblioteca).
 
-Nunca se escribe la contraseña (ni su hash SHA-1) en los logs.
+Nunca se guarda ni se escribe la contraseña (ni su hash SHA-1) en claro, tampoco en los logs.
 """
 
 import hashlib
@@ -15,10 +16,15 @@ import logging
 import unicodedata
 
 import httpx
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
 
 from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+# Argon2id con los parámetros por defecto de argon2-cffi (ADR-002 y ADR-004).
+_hasher = PasswordHasher()
 
 MIN_LENGTH = 15
 MAX_LENGTH = 128
@@ -102,3 +108,16 @@ def is_pwned(normalized_password: str) -> bool:
         if candidate == suffix and count.strip() not in ("", "0"):
             return True
     return False
+
+
+def hash_password(password: str) -> str:
+    """Hash Argon2id de la contraseña normalizada (NFC). Es lo único que se guarda."""
+    return _hasher.hash(normalize(password))
+
+
+def verify_password(password_hash: str, password: str) -> bool:
+    """True si la contraseña (normalizada con NFC) corresponde al hash guardado."""
+    try:
+        return _hasher.verify(password_hash, normalize(password))
+    except (VerificationError, InvalidHashError):
+        return False

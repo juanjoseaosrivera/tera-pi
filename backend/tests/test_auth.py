@@ -174,3 +174,42 @@ def test_sign_up_requires_json(client, db_session):
     )
     assert response.status_code == 415
     assert db_session.scalars(select(User)).all() == []
+
+
+# --- Hash Argon2 (ADR-004, regla 6) --------------------------------------------
+
+
+def test_sign_up_stores_argon2id_hash_never_clear_text(client, db_session):
+    sign_up(client)
+
+    user = db_session.scalar(select(User).where(User.email == "laura@example.com"))
+    assert user.password_hash.startswith("$argon2id$")
+    assert GOOD_PASSWORD not in user.password_hash
+    assert passwords.verify_password(user.password_hash, GOOD_PASSWORD)
+    assert not passwords.verify_password(user.password_hash, GOOD_PASSWORD + "!")
+    assert user.password_changed_at is not None
+    # La contraseña no aparece en ninguna columna de la fila.
+    row = {c.key: getattr(user, c.key) for c in User.__table__.columns}
+    assert all(GOOD_PASSWORD not in str(value) for value in row.values())
+
+
+def test_sign_up_existing_email_keeps_original_hash(client, db_session):
+    sign_up(client)
+    original = db_session.scalar(select(User.password_hash))
+    sign_up(client, password="otra frase distinta y larga")
+
+    db_session.expire_all()
+    assert db_session.scalar(select(User.password_hash)) == original
+
+
+def test_hash_uses_nfc_so_composed_and_decomposed_match():
+    composed = unicodedata.normalize("NFC", "contraseña de mañana")
+    decomposed = unicodedata.normalize("NFD", composed)
+    assert composed != decomposed
+
+    stored = passwords.hash_password(decomposed)
+    assert passwords.verify_password(stored, composed)
+
+
+def test_verify_password_rejects_broken_hash():
+    assert passwords.verify_password("no-es-un-hash", GOOD_PASSWORD) is False
