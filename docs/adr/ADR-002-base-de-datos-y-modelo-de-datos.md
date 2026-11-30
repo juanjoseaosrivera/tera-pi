@@ -151,7 +151,7 @@ erDiagram
 
 | Tabla | Para qué | Notas |
 | --- | --- | --- |
-| `users` | Cuenta del usuario | El login se decidirá en un ADR propio. `password_hash` con Argon2 |
+| `users` | Cuenta del usuario | El login se decide en [ADR-004](ADR-004-autenticacion.md). `password_hash` con Argon2id |
 | `consents` | Qué aceptó y cuándo: términos, privacidad, **tratamiento de datos de salud** | Se guarda la versión del texto aceptado. Revocar no borra la fila, la marca |
 | `voice_sessions` | Una fila por sesión de voz | Su `id` (UUID aleatorio) se pasa al agente como variable dinámica `session_id` y vincula server tools y webhook con la sesión |
 | `guidelines` | Pautas acordadas | `status`: `pending`, `done`, `partial`, `dropped`. `reviewed_in_session_id` indica en qué sesión se revisó |
@@ -211,6 +211,6 @@ Al empezar una sesión, el backend construye las variables dinámicas a partir d
 
 ## Pendiente
 
-- [ ] ADR sobre autenticación de usuarios (sesión con cookie o JWT).
+- [x] ADR sobre autenticación de usuarios (sesión con cookie o JWT): [ADR-004](ADR-004-autenticacion.md), sesión en el servidor con cookie HttpOnly.
 - [ ] Política de retención: cuánto tiempo se guardan las sesiones de usuarios inactivos.
 - [ ] Configurar las copias remotas de CloudPanel antes de tener datos reales.
