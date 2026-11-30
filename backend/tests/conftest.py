@@ -24,6 +24,8 @@ os.environ.update(
         "DEV_AUTH_ALLOWED_EMAILS": "",
         "DEV_AUTH_TOKEN": "",
         "DEV_AUTH_DISPLAY_NAME": "",
+        "CORS_ORIGINS": "http://localhost:4200",
+        "CONSENT_VERSION": "2026-11-test",
     }
 )
 
@@ -36,8 +38,17 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 from app.db.models import Base, User, VoiceSession  # noqa: E402
 from app.db.session import get_db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.services import passwords  # noqa: E402
 
 TOOL_HEADERS = {"X-Tool-Secret": "test-tool-secret"}
+# Lo que envía el navegador desde el frontend (ADR-004, regla 2).
+FRONTEND_HEADERS = {"Origin": "http://localhost:4200"}
+
+
+@pytest.fixture(autouse=True)
+def _no_pwned_passwords_network(monkeypatch):
+    """Los tests nunca llaman a Pwned Passwords: por defecto, ninguna contraseña está filtrada."""
+    monkeypatch.setattr(passwords, "_fetch_range", lambda prefix: "")
 
 
 @pytest.fixture

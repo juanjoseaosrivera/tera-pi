@@ -32,8 +32,16 @@ class Settings(BaseSettings):
     # Secreto que el agente envía en la cabecera X-Tool-Secret al llamar a las server tools.
     tools_shared_secret: SecretStr
 
-    # Orígenes permitidos para el frontend (CORS), separados por comas.
+    # Orígenes permitidos para el frontend (CORS), separados por comas. Las peticiones que
+    # cambian datos en /api/auth/* exigen un Origin de esta lista (ADR-004, regla 2).
     cors_origins: str = "http://localhost:4200"
+
+    # Versión de los textos legales (términos, privacidad, datos de salud) que se aceptan al
+    # registrarse. Se guarda en cada consentimiento.
+    consent_version: str
+
+    # API de contraseñas filtradas (ADR-004, regla 6).
+    pwned_passwords_api_base: str = "https://api.pwnedpasswords.com"
 
     # TEMPORAL hasta el ADR de autenticación: permite identificar al usuario con la cabecera
     # X-Dev-User-Email. Nunca debe estar activo con usuarios reales.

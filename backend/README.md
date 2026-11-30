@@ -21,9 +21,10 @@ backend/
 │   │   └── session.py       # conexión y sesión por petición
 │   ├── api/
 │   │   ├── deps.py          # dependencias comunes (usuario actual, sesión de voz)
-│   │   └── routes/          # health, sesiones, tools, webhooks
+│   │   └── routes/          # auth, health, sesiones, tools, webhooks
 │   └── services/
 │       ├── elevenlabs.py    # signed URL
+│       ├── passwords.py     # reglas de las contraseñas (ADR-004, regla 6)
 │       ├── memory.py        # memoria → variables dinámicas del agente
 │       └── scales.py        # PHQ-9, GAD-7, PSS-10: validación y puntuación
 ├── migrations/              # migraciones de Alembic
@@ -49,6 +50,7 @@ tera-pi/
 | --- | --- | --- | --- |
 | GET | `/health` | Monitorización | Pública |
 | GET | `/health/db` | Monitorización | Pública |
+| POST | `/api/auth/registro` | Frontend, al crear la cuenta | `Origin` de `CORS_ORIGINS` y cuerpo JSON (ADR-004, regla 2) |
 | POST | `/api/sesiones` | Frontend, al empezar una sesión | Usuario (temporal: cabecera `X-Dev-User-Email`) |
 | POST | `/tools/registrar-animo` | Agente de ElevenLabs | Cabecera `X-Tool-Secret` |
 | POST | `/tools/guardar-pauta` | Agente de ElevenLabs | Cabecera `X-Tool-Secret` |

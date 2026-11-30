@@ -101,6 +101,9 @@ class User(Base):
     display_name: Mapped[str] = mapped_column(String(80))
     is_adult_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # ADR-004: sin email verificado no se puede empezar una sesión de voz.
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime)
+    password_changed_at: Mapped[datetime | None] = mapped_column(DateTime)
 
     sessions: Mapped[list["VoiceSession"]] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
