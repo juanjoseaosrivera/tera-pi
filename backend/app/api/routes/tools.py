@@ -27,6 +27,7 @@ from app.db.models import (
     ScaleResult,
 )
 from app.services import scales
+from app.services.crisis_gate import TEXTO_FIJO
 from app.services.memory import is_duplicate_fact
 
 router = APIRouter(
@@ -139,6 +140,15 @@ def register_risk(body: RiskIn, db: DbSession) -> ToolResult:
     )
 
 
+# Respuesta cuando el ítem 9 del PHQ-9 no es 0 (docs/protocolo-crisis.md, "Qué hace el
+# agente", paso 1: después de esta herramienta, el agente llama a registrar-riesgo).
+PHQ9_RISK_MESSAGE = (
+    "Respuesta registrada. ATENCIÓN: indica riesgo. Interrumpe el cuestionario y activa el "
+    "protocolo de crisis ahora: llama a registrar-riesgo y di el texto fijo del protocolo, "
+    f"palabra por palabra: «{TEXTO_FIJO}» No vuelvas al cuestionario y no cuelgues."
+)
+
+
 class ScaleAnswerIn(BaseModel):
     session_id: str
     escala: Scale
@@ -204,12 +214,9 @@ def register_scale_answer(body: ScaleAnswerIn, db: DbSession) -> ToolResult:
     db.commit()
 
     if risk:
-        return ToolResult(
-            mensaje=(
-                "Respuesta registrada. ATENCIÓN: indica riesgo. Interrumpe el cuestionario y "
-                "activa el protocolo de crisis ahora."
-            )
-        )
+        # SSA-15: el texto fijo va en la respuesta, palabra por palabra, para que el agente no
+        # lo improvise. El motivo no se devuelve: el riesgo no entra en la memoria (SSA-49).
+        return ToolResult(mensaje=PHQ9_RISK_MESSAGE)
     if total is not None:
         return ToolResult(mensaje=f"Respuesta registrada. {body.escala} completado.")
     return ToolResult(mensaje="Respuesta registrada.")
