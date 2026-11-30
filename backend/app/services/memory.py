@@ -26,6 +26,7 @@ from app.db.models import (
     VoiceSession,
     utcnow,
 )
+from app.services import professional_help
 from app.services.scales import SCALE_INTERVAL_DAYS
 
 SIN_DATOS = "Ninguno todavía."
@@ -134,6 +135,9 @@ def build_dynamic_variables(db: Session, user: User, session: VoiceSession) -> d
         "tendencia_animo": ", ".join(moods) or SIN_DATOS,
         "escalas_pendientes": ", ".join(due_scales(db, user)) or SIN_ESCALAS,
         "riesgo_previo": previous_risk(db, user, session),
+        # SSA-15: rango grave o empeoramiento sostenido en una escala. Solo "sí" o "no": ni
+        # puntuaciones ni motivo (docs/agente/regla-ayuda-profesional.md).
+        "professional_help": "sí" if professional_help.has_flag(db, user.id) else "no",
     }
 
 

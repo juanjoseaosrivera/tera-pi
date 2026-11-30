@@ -17,7 +17,7 @@ from app.db.models import (
     User,
     VoiceSession,
 )
-from app.services import scales
+from app.services import elevenlabs, scales
 from app.services.crisis_gate import TEXTO_FIJO
 from tests.conftest import TOOL_HEADERS
 from tests.test_api import _risk_payload, post_webhook
@@ -233,6 +233,59 @@ def test_worsening_and_high_score_together(client, db_session, voice_session):
 )
 def test_is_sustained_worsening(totals, expected):
     assert scales.is_sustained_worsening(totals) is expected
+
+
+# --- Marca para el agente: variable dinámica {{professional_help}} ----------------------------
+
+
+@pytest.fixture
+def start(client, monkeypatch):
+    monkeypatch.setattr(elevenlabs, "get_signed_url", lambda: "wss://example/signed")
+
+    def _start() -> dict[str, str]:
+        response = client.post("/api/sesiones", headers={"X-Dev-User-Email": "laura@example.com"})
+        assert response.status_code == 201
+        return response.json()["dynamic_variables"]
+
+    return _start
+
+
+def test_professional_help_is_no_by_default(start):
+    assert start()["professional_help"] == "no"
+
+
+@pytest.mark.parametrize(("total", "expected"), [(19, "no"), (20, "sí")])
+def test_professional_help_after_high_score(client, voice_session, start, total, expected):
+    complete_scale(client, voice_session.id, "PHQ-9", total)
+    assert start()["professional_help"] == expected
+
+
+def test_professional_help_after_worsening(client, db_session, voice_session, start):
+    measure(client, db_session, voice_session.user_id, "GAD-7", [4, 6, 9])
+    assert start()["professional_help"] == "sí"
+
+
+def test_professional_help_stays_in_later_sessions(client, voice_session, start):
+    # "Lo recuerda en las sesiones siguientes" (documento de visión).
+    complete_scale(client, voice_session.id, "GAD-7", 15)
+    for _ in range(3):
+        assert start()["professional_help"] == "sí"
+
+
+def test_professional_help_of_another_user_is_not_shared(client, db_session, start):
+    other = User(email="otra@example.com", display_name="Otra", is_adult_confirmed=True)
+    db_session.add(other)
+    db_session.commit()
+    complete_scale(client, new_session(db_session, other.id), "GAD-7", 21)
+    assert start()["professional_help"] == "no"
+
+
+def test_professional_help_has_no_scores(client, voice_session, start):
+    complete_scale(client, voice_session.id, "PHQ-9", 23)
+    variables = start()
+    assert variables["professional_help"] == "sí"
+    # Sin session_id: un UUID puede contener "23" por casualidad.
+    assert "23" not in " ".join(v for k, v in variables.items() if k != "session_id")
 
 
 def test_pss10_has_no_high_score_threshold():
