@@ -74,6 +74,15 @@ class RiskSource(StrEnum):
     GATE = "gate"
 
 
+class ProfessionalHelpReason(StrEnum):
+    """Por qué se recomienda acudir a un profesional (documento de visión, SSA-15)."""
+
+    # PHQ-9 ≥ 20 o GAD-7 ≥ 15: rango grave.
+    HIGH_SCORE = "high_score"
+    # Tres resultados seguidos de la misma escala, cada uno peor que el anterior.
+    WORSENING = "worsening"
+
+
 class ConsentKind(StrEnum):
     TERMS = "terms"
     PRIVACY = "privacy"
@@ -194,6 +203,25 @@ class RiskEvent(Base):
     reason: Mapped[str | None] = mapped_column("reason_enc", EncryptedText)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class ProfessionalHelpFlag(Base):
+    """Marca de "ayuda profesional": el agente lo recomienda en esta y en las siguientes sesiones.
+
+    Una fila por cada vez que se cumple una regla; el usuario tiene la marca si tiene alguna.
+    Solo guarda la escala y la regla, no la puntuación (ya está en scale_results).
+    """
+
+    __tablename__ = "professional_help_flags"
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    session_id: Mapped[str] = mapped_column(
+        ForeignKey("voice_sessions.id", ondelete="CASCADE"), index=True
+    )
+    scale: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class MemoryFact(Base):
