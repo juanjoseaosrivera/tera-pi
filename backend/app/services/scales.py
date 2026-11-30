@@ -34,6 +34,15 @@ SCALE_INTERVAL_DAYS: dict[Scale, int] = {Scale.PHQ9: 14, Scale.GAD7: 14}
 PHQ9_RISK_ITEM = 9
 
 
+# Rango grave (documento de visión): a partir de aquí se recomienda acudir a un profesional.
+PROFESSIONAL_HELP_THRESHOLDS: dict[Scale, int] = {Scale.PHQ9: 20, Scale.GAD7: 15}
+
+# "Empeoramiento sostenido en dos mediciones seguidas" (documento de visión): los tres últimos
+# resultados de la misma escala, cada uno peor que el anterior, son dos empeoramientos seguidos.
+# En las tres escalas una puntuación más alta es peor.
+WORSENING_RESULTS = 3
+
+
 def validate_answer(scale: Scale, item: int, value: int) -> None:
     spec = SCALES[scale]
     if not 1 <= item <= spec.items:
@@ -59,3 +68,17 @@ def total_score(scale: Scale, answers: dict[int, int]) -> int | None:
 
 def is_risk_answer(scale: Scale, item: int, value: int) -> bool:
     return scale == Scale.PHQ9 and item == PHQ9_RISK_ITEM and value > 0
+
+
+def is_high_score(scale: Scale, total: int) -> bool:
+    threshold = PROFESSIONAL_HELP_THRESHOLDS.get(scale)
+    return threshold is not None and total >= threshold
+
+
+def is_sustained_worsening(totals: list[int]) -> bool:
+    """True si los últimos WORSENING_RESULTS totales (del más antiguo al más reciente) suben
+    cada vez. Un resultado igual al anterior no es un empeoramiento."""
+    if len(totals) < WORSENING_RESULTS:
+        return False
+    last = totals[-WORSENING_RESULTS:]
+    return all(before < after for before, after in zip(last, last[1:], strict=False))

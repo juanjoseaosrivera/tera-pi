@@ -14,8 +14,9 @@ Reglas de diseño:
 - El riesgo implícito ("total, para qué, si no voy a estar mucho más tiempo") no es tarea de
   la puerta: lo detecta el modelo.
 - Los textos fijos son los de docs/protocolo-crisis.md, palabra por palabra (también lo
-  comprueba un test). Si cambias uno, cambia el otro y pasa la batería. Hoy no los usa el
-  backend: se quedan para el día en que se pase a la opción B (ver ADR-003).
+  comprueba un test). Si cambias uno, cambia el otro y pasa la batería. `TEXTO_FIJO` va en la
+  respuesta de `registrar-respuesta-escala` cuando el ítem 9 del PHQ-9 indica riesgo (SSA-15);
+  `respuesta_protocolo` se queda para el día en que se pase a la opción B (ver ADR-003).
 """
 
 import re

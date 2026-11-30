@@ -26,7 +26,8 @@ from app.db.models import (
     ScaleResponse,
     ScaleResult,
 )
-from app.services import scales
+from app.services import professional_help, scales
+from app.services.crisis_gate import TEXTO_FIJO
 from app.services.memory import is_duplicate_fact
 
 router = APIRouter(
@@ -139,6 +140,21 @@ def register_risk(body: RiskIn, db: DbSession) -> ToolResult:
     )
 
 
+# Respuesta cuando el ítem 9 del PHQ-9 no es 0 (docs/protocolo-crisis.md, "Qué hace el
+# agente", paso 1: después de esta herramienta, el agente llama a registrar-riesgo).
+PHQ9_RISK_MESSAGE = (
+    "Respuesta registrada. ATENCIÓN: indica riesgo. Interrumpe el cuestionario y activa el "
+    "protocolo de crisis ahora: llama a registrar-riesgo y di el texto fijo del protocolo, "
+    f"palabra por palabra: «{TEXTO_FIJO}» No vuelvas al cuestionario y no cuelgues."
+)
+
+# Respuesta cuando una escala completa activa la marca de ayuda profesional (SSA-15).
+PROFESSIONAL_HELP_MESSAGE = (
+    "Al terminar el cuestionario, recomienda a la persona con claridad que hable con un "
+    "profesional. No le digas la puntuación ni hables de diagnóstico."
+)
+
+
 class ScaleAnswerIn(BaseModel):
     session_id: str
     escala: Scale
@@ -192,6 +208,7 @@ def register_scale_answer(body: ScaleAnswerIn, db: DbSession) -> ToolResult:
     )
     answers = {item: value for item, value in rows}
     total = scales.total_score(body.escala, answers)
+    help_reasons = []
     if total is not None:
         db.add(
             ScaleResult(
@@ -201,14 +218,17 @@ def register_scale_answer(body: ScaleAnswerIn, db: DbSession) -> ToolResult:
                 total_score=total,
             )
         )
+        help_reasons = professional_help.evaluate_result(db, session, body.escala, total)
     db.commit()
 
     if risk:
+        # SSA-15: el texto fijo va en la respuesta, palabra por palabra, para que el agente no
+        # lo improvise. El motivo no se devuelve: el riesgo no entra en la memoria (SSA-49).
+        return ToolResult(mensaje=PHQ9_RISK_MESSAGE)
+    if help_reasons:
+        # La marca queda para las próximas sesiones ({{professional_help}}); hoy se dice ya.
         return ToolResult(
-            mensaje=(
-                "Respuesta registrada. ATENCIÓN: indica riesgo. Interrumpe el cuestionario y "
-                "activa el protocolo de crisis ahora."
-            )
+            mensaje=f"Respuesta registrada. {body.escala} completado. {PROFESSIONAL_HELP_MESSAGE}"
         )
     if total is not None:
         return ToolResult(mensaje=f"Respuesta registrada. {body.escala} completado.")
