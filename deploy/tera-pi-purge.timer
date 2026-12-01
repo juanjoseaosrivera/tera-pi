@@ -1,0 +1,13 @@
+# Ejecuta tera-pi-purge.service cada día a las 04:30 (hora del servidor).
+# Ver la próxima ejecución:  systemctl list-timers tera-pi-purge.timer
+
+[Unit]
+Description=Tera-pi: limpieza diaria de sesiones y tokens
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+# Si la VPS estaba apagada a esa hora, se ejecuta al arrancar.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

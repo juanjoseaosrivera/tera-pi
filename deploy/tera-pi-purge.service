@@ -1,0 +1,28 @@
+# Limpieza diaria de sesiones y tokens caducados (ADR-004). La lanza tera-pi-purge.timer.
+# Instalar:  sudo cp deploy/tera-pi-purge.service deploy/tera-pi-purge.timer /etc/systemd/system/
+#            sudo systemctl daemon-reload && sudo systemctl enable --now tera-pi-purge.timer
+# Ver logs:  sudo journalctl -u tera-pi-purge
+
+[Unit]
+Description=Tera-pi: borra sesiones y tokens caducados
+After=network-online.target mysql.service
+
+[Service]
+Type=oneshot
+User=pygmalion-api-tera-pi
+WorkingDirectory=/home/pygmalion-api-tera-pi/tera-pi/backend
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/pygmalion-api-tera-pi/tera-pi/backend/.venv/bin/python -m app.tasks.purge
+
+# El mismo endurecimiento que tera-pi-api.service.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
