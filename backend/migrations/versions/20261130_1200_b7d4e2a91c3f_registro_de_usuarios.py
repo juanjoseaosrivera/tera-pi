@@ -1,7 +1,7 @@
 """registro de usuarios (ADR-004, SSA-22)
 
 Revision ID: b7d4e2a91c3f
-Revises: 8a85cbc1c1c0
+Revises: 3f6b2d9e41a7
 Create Date: 2026-11-30 12:00:00
 """
 
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "b7d4e2a91c3f"
-down_revision: str | None = "8a85cbc1c1c0"
+down_revision: str | None = "3f6b2d9e41a7"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
