@@ -62,9 +62,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index("ix_auth_tokens_user_id", table_name="auth_tokens")
+    # Sin drop_index: MySQL no deja borrar un índice que usa una clave foránea (error 1553).
+    # Los índices se van con la tabla.
     op.drop_table("auth_tokens")
-    op.drop_index("ix_auth_sessions_user_id", table_name="auth_sessions")
     op.drop_table("auth_sessions")
     op.drop_column("users", "lock_count")
     op.drop_column("users", "locked_until")
