@@ -83,6 +83,13 @@ class ProfessionalHelpReason(StrEnum):
     WORSENING = "worsening"
 
 
+class AuthTokenKind(StrEnum):
+    VERIFY_EMAIL = "verify_email"
+    RESET_PASSWORD = "reset_password"  # noqa: S105 (es un tipo de token, no una contraseña)
+    # Para el cambio de email (ADR-004, regla 7), todavía sin endpoint.
+    CHANGE_EMAIL = "change_email"
+
+
 class ConsentKind(StrEnum):
     TERMS = "terms"
     PRIVACY = "privacy"
@@ -101,10 +108,49 @@ class User(Base):
     display_name: Mapped[str] = mapped_column(String(80))
     is_adult_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # ADR-004: sin email verificado no se puede empezar una sesión de voz.
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime)
+    password_changed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # ADR-004, regla 9: límite de intentos fallidos. En la base de datos, porque hay 2 workers.
+    failed_login_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime)
+    lock_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     sessions: Mapped[list["VoiceSession"]] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
     )
+
+
+class AuthSession(Base):
+    """Sesión de la web (ADR-004). La cookie lleva el token; aquí solo se guarda su SHA-256."""
+
+    __tablename__ = "auth_sessions"
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    # Con índice: "cerrar todas las sesiones" busca por usuario.
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    # Última vez que se escribió la contraseña (acciones sensibles, regla 4).
+    reauth_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AuthToken(Base):
+    """Token de un solo uso enviado por email: verificar el email o restablecer la contraseña."""
+
+    __tablename__ = "auth_tokens"
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    new_email: Mapped[str | None] = mapped_column(String(255))
+    # Los límites de "3 por hora" cuentan los tokens creados en la última hora.
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class Consent(Base):

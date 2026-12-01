@@ -55,6 +55,26 @@ def verify_elevenlabs_signature(
         raise InvalidSignatureError("Firma incorrecta")
 
 
+UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def untrusted_origin_or_body(
+    method: str, origin: str | None, content_type: str | None, allowed: list[str]
+) -> tuple[int, str] | None:
+    """Defensa contra CSRF (ADR-004, regla 2). Devuelve (código, mensaje) si se rechaza.
+
+    En las peticiones que cambian datos, el `Origin` tiene que ser exactamente uno de
+    CORS_ORIGINS (nunca `null`), y el cuerpo tiene que ser JSON.
+    """
+    if method not in UNSAFE_METHODS:
+        return None
+    if not origin or origin == "null" or origin not in allowed:
+        return status.HTTP_403_FORBIDDEN, "Origen no permitido"
+    if (content_type or "").split(";")[0].strip().lower() != "application/json":
+        return status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "El cuerpo tiene que ser JSON"
+    return None
+
+
 def require_tool_secret(
     settings: Annotated[Settings, Depends(get_settings)],
     x_tool_secret: Annotated[str | None, Header()] = None,

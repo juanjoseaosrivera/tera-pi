@@ -137,6 +137,17 @@ ELEVENLABS_WEBHOOK_SECRET=pendiente
 # localhost:4200 solo durante el spike (para la página de prueba). Quitarlo después.
 CORS_ORIGINS=https://tera-pi.pygmalion.cloud,http://localhost:4200
 
+# Versión de los textos legales que se aceptan al registrarse (por ejemplo 2026-12).
+# Sin ella la API no arranca. Cámbiala cuando cambien los textos.
+CONSENT_VERSION=VERSIÓN_DE_LOS_TEXTOS
+
+# Emails de la cuenta (ADR-004, regla 10). Ver "Emails con Scaleway" más abajo.
+FRONTEND_BASE_URL=https://tera-pi.pygmalion.cloud
+EMAIL_BACKEND=scaleway
+EMAIL_FROM_ADDRESS=no-responder@tera-pi.pygmalion.cloud
+SCALEWAY_SECRET_KEY=LA_DE_SCALEWAY
+SCALEWAY_PROJECT_ID=EL_DE_SCALEWAY
+
 # TEMPORAL: login de prueba hasta el ADR de autenticación.
 ALLOW_DEV_AUTH=true
 DEV_AUTH_ALLOWED_EMAILS=TU_EMAIL
@@ -286,6 +297,41 @@ sudo systemctl restart tera-pi-api
 
 Si el despliegue malo incluía una migración, antes hay que deshacerla con `.venv/bin/alembic downgrade -1`. Revisa siempre qué hace esa migración antes de ejecutarla.
 
+## Cuentas de usuario (SSA-22)
+
+Lo que necesita el login de verdad (ADR-004), además del `.env` del paso 4.
+
+### Emails con Scaleway
+
+1. En la consola de Scaleway, crea un proyecto (o usa el de siempre) y añade el dominio de envío en **Transactional Email**, región **Paris (fr-par)**.
+2. Añade en el DNS de `pygmalion.cloud` los registros que indica Scaleway: SPF, DKIM y DMARC. Espera a que el dominio salga como verificado.
+3. En **IAM**, crea una aplicación con una política que solo permita enviar emails transaccionales (`TransactionalEmailEmailCreate` o equivalente) en ese proyecto, y genera su API key.
+4. En el `.env` de la VPS: `SCALEWAY_SECRET_KEY` (la clave secreta), `SCALEWAY_PROJECT_ID` y `EMAIL_BACKEND=scaleway`. Guarda la clave en el gestor de contraseñas.
+
+La API no arranca en producción con `EMAIL_BACKEND=console` o sin clave ni proyecto. El código solo conoce la interfaz `EmailSender` (`backend/app/services/email/`): cambiar de proveedor es una clase nueva y una variable.
+
+### Límite por IP en Nginx
+
+La regla 9 de ADR-004 pone el límite por IP en Nginx, antes de FastAPI. En CloudPanel, en el vhost de `api.tera-pi.pygmalion.cloud`:
+
+- `limit_req` de **20 peticiones cada 10 minutos** por IP en `POST /api/auth/login`, `/api/auth/registro`, `/api/auth/olvide-contrasena` y `/api/auth/reenviar-verificacion`, con respuesta `429`.
+- Además, **10 por hora** por IP en `/api/auth/olvide-contrasena`.
+- El resto de `/api/auth/*` (por ejemplo `/api/auth/me`) sin límite.
+
+Si CloudPanel no deja poner `limit_req_zone` (va en el bloque `http`), el límite se hace en la base de datos: avisa antes de abrir el grupo de pruebas.
+
+### Limpieza diaria
+
+```bash
+sudo cp /home/pygmalion-api-tera-pi/tera-pi/deploy/tera-pi-purge.service \
+        /home/pygmalion-api-tera-pi/tera-pi/deploy/tera-pi-purge.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now tera-pi-purge.timer
+systemctl list-timers tera-pi-purge.timer   # la próxima ejecución, a las 04:30
+sudo systemctl start tera-pi-purge          # probarla ahora
+sudo journalctl -u tera-pi-purge -n 5       # "Borradas N sesiones y M tokens"
+```
+
 ## Problemas frecuentes
 
 | Síntoma | Causa probable | Qué mirar |
@@ -295,6 +341,8 @@ Si el despliegue malo incluía una migración, antes hay que deshacerla con `.ve
 | `POST /api/sesiones` → 401 `Token no válido` | `X-Dev-Token` no coincide con `DEV_AUTH_TOKEN` | El token de la página de prueba |
 | `POST /api/sesiones` → 403 | Tu email no está en `DEV_AUTH_ALLOWED_EMAILS` | Mayúsculas no importan; espacios y erratas sí |
 | `POST /api/sesiones` → 502 | ElevenLabs rechaza la API key o el agent id | El log muestra el código de ElevenLabs |
+| `POST /api/...` → 403 `Origen no permitido` o 415 | Falta el `Origin` o el cuerpo JSON (ADR-004, regla 2) | El frontend envía `Content-Type: application/json` y un cuerpo (`{}` si no hay datos) |
+| No llegan los emails; en el log `No se pudo enviar el email` | Clave o proyecto de Scaleway, o dominio sin verificar | El código de Scaleway en el log; el estado del dominio en la consola |
 | Error de CORS en la consola del navegador | El origen de la página no está en `CORS_ORIGINS` | Debe ser exactamente `http://localhost:4200` |
 | Tools → 401 en el log | `TOOLS_SHARED_SECRET` distinto en la VPS y en ElevenLabs | `deploy_agent.py --rotar-secreto-tools` |
 | Webhook → 401 en el log | `ELEVENLABS_WEBHOOK_SECRET` incorrecto | Recrear el webhook (ver `elevenlabs/README.md`) |
@@ -314,3 +362,7 @@ Si el despliegue malo incluía una migración, antes hay que deshacerla con `.ve
 - [ ] `.env` sin ningún `pendiente` y servicio reiniciado
 - [ ] Sesión de prueba completa: tools 200, webhook 200, sesión `completed`
 - [ ] Segunda sesión: el agente recuerda la primera
+- [ ] `CONSENT_VERSION` en el `.env`
+- [ ] Dominio verificado en Scaleway TEM (SPF, DKIM, DMARC) y `EMAIL_BACKEND=scaleway` con su clave
+- [ ] Límite por IP de Nginx en las rutas de `/api/auth/*`
+- [ ] `tera-pi-purge.timer` activo

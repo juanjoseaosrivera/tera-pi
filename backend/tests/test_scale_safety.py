@@ -20,7 +20,7 @@ from app.db.models import (
 from app.services import elevenlabs, scales
 from app.services.crisis_gate import TEXTO_FIJO
 from tests.conftest import TOOL_HEADERS
-from tests.test_api import _risk_payload, post_webhook
+from tests.test_api import _risk_payload, post_session, post_webhook
 
 
 def answer(client, session_id: str, scale: str, item: int, value: int):
@@ -243,7 +243,7 @@ def start(client, monkeypatch):
     monkeypatch.setattr(elevenlabs, "get_signed_url", lambda: "wss://example/signed")
 
     def _start() -> dict[str, str]:
-        response = client.post("/api/sesiones", headers={"X-Dev-User-Email": "laura@example.com"})
+        response = post_session(client, {"X-Dev-User-Email": "laura@example.com"})
         assert response.status_code == 201
         return response.json()["dynamic_variables"]
 

@@ -21,9 +21,10 @@ backend/
 │   │   └── session.py       # conexión y sesión por petición
 │   ├── api/
 │   │   ├── deps.py          # dependencias comunes (usuario actual, sesión de voz)
-│   │   └── routes/          # health, sesiones, tools, webhooks
+│   │   └── routes/          # auth, health, sesiones, tools, webhooks
 │   └── services/
 │       ├── elevenlabs.py    # signed URL
+│       ├── passwords.py     # reglas de las contraseñas (ADR-004, regla 6)
 │       ├── memory.py        # memoria → variables dinámicas del agente
 │       └── scales.py        # PHQ-9, GAD-7, PSS-10: validación y puntuación
 ├── migrations/              # migraciones de Alembic
@@ -49,7 +50,17 @@ tera-pi/
 | --- | --- | --- | --- |
 | GET | `/health` | Monitorización | Pública |
 | GET | `/health/db` | Monitorización | Pública |
-| POST | `/api/sesiones` | Frontend, al empezar una sesión | Usuario (temporal: cabecera `X-Dev-User-Email`) |
+| POST | `/api/auth/registro` | Frontend, al crear la cuenta | Pública. Envía el email de verificación |
+| POST | `/api/auth/verificar-email` | Frontend, desde el enlace del email | Token del enlace |
+| POST | `/api/auth/reenviar-verificacion` | Frontend | Sesión (cookie). Como mucho 3 por hora |
+| POST | `/api/auth/login` | Frontend | Pública. Crea la cookie `__Host-tera_sesion`. 5 fallos bloquean la cuenta |
+| POST | `/api/auth/logout` | Frontend | Cierra la sesión de la cookie |
+| GET | `/api/auth/me` | Frontend, al cargar | Sesión (cookie) |
+| POST | `/api/auth/olvide-contrasena` | Frontend | Pública. Misma respuesta exista o no la cuenta |
+| POST | `/api/auth/restablecer-contrasena` | Frontend, desde el enlace del email | Token del enlace. Cierra todas las sesiones |
+| POST | `/api/sesiones` | Frontend, al empezar una sesión | Sesión con email verificado (temporal: también `X-Dev-User-Email`) |
+
+Todas las peticiones `POST` a `/api/*` exigen un `Origin` de `CORS_ORIGINS` y cuerpo JSON (ADR-004, regla 2): `{}` si no hay datos. En local, con `EMAIL_BACKEND=console`, los emails (y sus enlaces) salen en el log de la API.
 | POST | `/tools/registrar-animo` | Agente de ElevenLabs | Cabecera `X-Tool-Secret` |
 | POST | `/tools/guardar-pauta` | Agente de ElevenLabs | Cabecera `X-Tool-Secret` |
 | POST | `/tools/registrar-respuesta-escala` | Agente de ElevenLabs | Cabecera `X-Tool-Secret` |

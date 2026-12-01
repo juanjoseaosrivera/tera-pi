@@ -97,7 +97,13 @@
       // 2. El backend crea la sesión y devuelve la signed URL y la memoria.
       const response = await fetch(api + "/api/sesiones", {
         method: "POST",
-        headers: { "X-Dev-User-Email": email, "X-Dev-Token": $("token").value },
+        // JSON obligatorio en /api/* (ADR-004, regla 2). El navegador añade el Origin.
+        headers: {
+          "Content-Type": "application/json",
+          "X-Dev-User-Email": email,
+          "X-Dev-Token": $("token").value,
+        },
+        body: "{}",
       });
       if (!response.ok) throw new Error(`Backend: ${response.status} ${await response.text()}`);
       const { session_id, signed_url, dynamic_variables } = await response.json();

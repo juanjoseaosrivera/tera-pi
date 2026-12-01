@@ -69,7 +69,7 @@ Set-Cookie: __Host-tera_sesion=<token>; Path=/; Secure; HttpOnly; SameSite=Lax; 
 Tres capas, porque `SameSite` no basta: `pygmalion.cloud` es del mismo sitio.
 
 1. **`SameSite=Lax`** frena a las webs de otros sitios.
-2. **`Origin` obligatorio** en `POST`, `PUT`, `PATCH` y `DELETE` a `/api/*`: tiene que ser exactamente uno de `CORS_ORIGINS`. Si falta o no coincide, `403`. Esto frena también a `pygmalion.cloud` y a cualquier otro subdominio.
+2. **`Origin` obligatorio** en `POST`, `PUT`, `PATCH` y `DELETE` a `/api/*`: tiene que ser exactamente uno de `CORS_ORIGINS`. Si falta o no coincide, `403`. Esto frena también a `pygmalion.cloud` y a cualquier otro subdominio. Se comprueba en un *middleware* para todo `/api/*` (no ruta a ruta), así ninguna ruta nueva se queda sin la comprobación.
 3. **Solo JSON.** Las peticiones que cambian datos exigen `Content-Type: application/json`. Un formulario HTML no puede enviar JSON, y `fetch` con JSON desde otro origen obliga al navegador a preguntar antes por CORS (*preflight*).
 
 **CORS:** `allow_credentials=True` con la lista explícita de `CORS_ORIGINS`, nunca `*` (con credenciales, `*` dejaría a cualquier web leer las respuestas con la sesión de la persona). Un `Origin: null` (lo envían los `iframe` aislados y los ficheros locales) se rechaza siempre, aunque alguien lo añada a la lista por error.
@@ -105,14 +105,15 @@ Al iniciar sesión se crea **siempre** un token nuevo, para que nadie pueda fija
 - **Normalización Unicode NFC** antes de calcular el hash, al registrarse y al entrar. Así "ñ" es la misma contraseña escrita desde un móvil o desde un PC, que pueden enviarla con bytes distintos. Es la forma que pide NIST SP 800-63B-4 (la versión anterior hablaba de NFKC; NFC no cambia caracteres que la persona eligió a propósito).
 - **Longitud: mínimo 15 caracteres** y máximo 128, contados en caracteres Unicode (después de NFC), no en bytes: "contraseña" son 10, aunque la "ñ" ocupe 2 bytes. Sin reglas de mayúsculas, números o símbolos. Es lo que pide NIST SP 800-63B-4 cuando la contraseña es el único factor. El formulario sugiere una frase de tres o cuatro palabras ("lluvia tranquila en el puerto").
 - **Contraseñas filtradas:** se rechazan las que aparecen en filtraciones públicas, con la API *Pwned Passwords* (k-anonimato: solo salen del servidor los 5 primeros caracteres del hash SHA-1, nunca la contraseña). Si la API no responde, se acepta la contraseña y se registra en el log.
-- **Se rechazan** las que contienen el email o el nombre de la persona.
+- **Se rechazan** las que contienen el email, la parte del email antes de la `@` o el nombre de la persona, sin distinguir mayúsculas. Los trozos de **menos de 3 caracteres** no se buscan: un nombre como "Al" o "Jo" rechazaría muchas frases normales ("**al** final del camino").
 - **Sin caducidad periódica:** solo se pide cambiarla si hay indicios de que se ha filtrado.
 - **Gestores de contraseñas:** el formulario permite pegar y el autocompletado (`autocomplete="current-password"` y `"new-password"`). Bloquearlos empuja a contraseñas cortas.
 - **Sin pistas ni preguntas de seguridad** ("¿nombre de tu primera mascota?"): se adivinan o se buscan en redes sociales.
 
 ### 7. Verificar el email
 
-- Al registrarse, el backend envía un enlace con un token de un solo uso, válido **24 horas**.
+- Al registrarse, el backend envía un enlace con un token de un solo uso, válido **24 horas**. El enlace abre el frontend (`/verificar#token=…`, como en la regla 8).
+- **Registro con un email que ya tiene cuenta:** la respuesta es la misma (`201`), para no revelar quién usa Tera-pi, pero la persona dueña del email recibe un aviso: "alguien ha intentado registrarse con tu email; si has sido tú, entra o restablece la contraseña". Así quien olvidó que tenía cuenta sabe qué hacer. Riesgo aceptado: alguien podría usarlo para enviar avisos repetidos a una dirección; lo limita el límite por IP de Nginx en `/registro` (regla 9).
 - Sin verificar el email se puede entrar, pero **no se puede empezar una sesión de voz**. Así nadie trata datos de salud con un email que no es suyo.
 - Se puede pedir un enlace nuevo: como mucho 3 por hora.
 - **Cambiar el email:** pide la contraseña (regla 4). El email nuevo no sustituye al antiguo hasta que se verifica con su enlace. Al antiguo se le envía un aviso del cambio, sin el email nuevo completo.
@@ -150,7 +151,23 @@ El objetivo es frenar a quien prueba contraseñas sin dejar bloqueada a la perso
 
 ### 10. Emails
 
-Los emails de verificación, de restablecimiento y de aviso salen de un proveedor de email transaccional con servidores en la UE, con SPF, DKIM y DMARC configurados en `pygmalion.cloud`. El proveedor se elige en SSA-22. Los emails no incluyen nunca datos de las sesiones.
+Los emails de verificación, de restablecimiento y de aviso salen de un proveedor de email transaccional con servidores en la UE, con SPF, DKIM y DMARC configurados en `pygmalion.cloud`. Los emails no incluyen nunca datos de las sesiones.
+
+**Proveedor: Scaleway Transactional Email** (región `fr-par`), elegido en SSA-22.
+
+| | Scaleway TEM | Brevo | Lettermint |
+| --- | --- | --- | --- |
+| Empresa | Proveedor cloud francés | Francesa (París) | Neerlandesa, muy pequeña |
+| Gratis | 300 emails al mes | 300 emails al día | 300 emails al mes |
+| Después | 0,25 € por 1.000, sin cuota fija | Desde 9 $ al mes | Desde 10 € al mes |
+
+- **Scaleway:** los emails solo pasan por sus servidores, en París, donde está también la VPS. El grupo de pruebas envía unas decenas de emails al mes: cuesta 0 €. Solo permite emails transaccionales, no marketing: en una app de salud no hay herramientas de marketing junto a los datos de las personas.
+- **Brevo** (segunda opción): plan gratuito mayor y datos en la UE, pero es sobre todo una plataforma de marketing, y suspende cuentas con facilidad por sus reglas contra el abuso.
+- **Lettermint:** se fundó en 2025 y tiene 2 empleados. Es mucho riesgo para el email que permite restablecer la contraseña.
+
+**El código no depende de Scaleway.** Usa una interfaz `EmailSender` con tres implementaciones: Scaleway (su API HTTP, con `httpx`), `console` (escribe el email en el log, para desarrollo local) y una falsa para los tests. Cambiar de proveedor es una clase nueva y la variable `EMAIL_BACKEND`. En producción la API no arranca con `console`.
+
+Los emails se envían **después de responder** (tareas en segundo plano de FastAPI). Así la petición es rápida y su tiempo de respuesta no dice si hay una cuenta con ese email. Si el envío falla, se registra en el log el id del usuario, nunca la dirección ni el enlace.
 
 ### 11. El `session_id` de la sesión de voz
 
@@ -165,9 +182,9 @@ Los emails de verificación, de restablecimiento y de aviso salen de un proveedo
 | --- | --- |
 | `users` | Nuevas columnas `email_verified_at`, `password_changed_at`, `failed_login_count`, `locked_until` y `lock_count` |
 | `auth_sessions` (nueva) | `id`, `user_id` (FK con borrado en cascada, **con índice**: "cerrar todas las sesiones" busca por usuario), `token_hash` (único), `created_at`, `last_seen_at`, `expires_at`, `reauth_at` |
-| `auth_tokens` (nueva) | Tokens de verificación, de restablecimiento y de cambio de email: `id`, `user_id` (con índice), `kind`, `token_hash` (único), `new_email` (solo para el cambio de email), `expires_at`, `used_at` |
+| `auth_tokens` (nueva) | Tokens de verificación, de restablecimiento y de cambio de email: `id`, `user_id` (con índice), `kind`, `token_hash` (único), `new_email` (solo para el cambio de email), `created_at` (los límites de "3 por hora" cuentan los tokens creados en la última hora), `expires_at`, `used_at` |
 
-**Limpieza:** una tarea diaria (temporizador de systemd en la VPS) borra las sesiones caducadas y los tokens caducados o usados. Así las tablas no crecen sin fin y no quedan hashes viejos que no sirven para nada.
+**Limpieza:** una tarea diaria (temporizador de systemd en la VPS, `deploy/tera-pi-purge.timer`) borra las sesiones caducadas y los tokens caducados o usados. Los tokens de la última hora se conservan aunque estén usados, porque cuentan para el límite de 3 por hora. Así las tablas no crecen sin fin y no quedan hashes viejos que no sirven para nada.
 
 ## Fuera de alcance
 

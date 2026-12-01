@@ -32,8 +32,29 @@ class Settings(BaseSettings):
     # Secreto que el agente envía en la cabecera X-Tool-Secret al llamar a las server tools.
     tools_shared_secret: SecretStr
 
-    # Orígenes permitidos para el frontend (CORS), separados por comas.
+    # Orígenes permitidos para el frontend (CORS), separados por comas. Las peticiones que
+    # cambian datos en /api/* exigen un Origin de esta lista (ADR-004, regla 2).
     cors_origins: str = "http://localhost:4200"
+
+    # Versión de los textos legales (términos, privacidad, datos de salud) que se aceptan al
+    # registrarse. Se guarda en cada consentimiento.
+    consent_version: str
+
+    # API de contraseñas filtradas (ADR-004, regla 6).
+    pwned_passwords_api_base: str = "https://api.pwnedpasswords.com"
+
+    # Dirección del frontend. Los enlaces de los emails (verificar, restablecer) abren aquí.
+    frontend_base_url: str = "http://localhost:4200"
+
+    # Emails (ADR-004, regla 10). "console" solo escribe el email en el log (desarrollo);
+    # "scaleway" lo envía con Scaleway Transactional Email.
+    email_backend: Literal["console", "scaleway"] = "console"
+    email_from_address: str = "no-responder@tera-pi.pygmalion.cloud"
+    email_from_name: str = "Tera-pi"
+    scaleway_secret_key: SecretStr | None = None
+    scaleway_project_id: str = ""
+    scaleway_region: str = "fr-par"
+    scaleway_api_base: str = "https://api.scaleway.com"
 
     # TEMPORAL hasta el ADR de autenticación: permite identificar al usuario con la cabecera
     # X-Dev-User-Email. Nunca debe estar activo con usuarios reales.
@@ -80,6 +101,22 @@ class Settings(BaseSettings):
             raise ValueError(
                 "En producción, ALLOW_DEV_AUTH=true exige DEV_AUTH_TOKEN de 32 caracteres o más"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _real_email_in_production(self) -> "Settings":
+        if self.environment != "production":
+            return self
+        if self.email_backend != "scaleway":
+            raise ValueError("En producción, EMAIL_BACKEND tiene que ser scaleway")
+        key = self.scaleway_secret_key.get_secret_value() if self.scaleway_secret_key else ""
+        if not key or not self.scaleway_project_id:
+            raise ValueError(
+                "En producción, EMAIL_BACKEND=scaleway exige SCALEWAY_SECRET_KEY "
+                "y SCALEWAY_PROJECT_ID"
+            )
+        if not self.frontend_base_url.startswith("https://"):
+            raise ValueError("En producción, FRONTEND_BASE_URL tiene que empezar por https://")
         return self
 
 

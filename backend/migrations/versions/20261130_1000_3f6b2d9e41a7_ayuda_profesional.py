@@ -51,8 +51,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index(op.f("ix_professional_help_flags_user_id"), table_name="professional_help_flags")
-    op.drop_index(
-        op.f("ix_professional_help_flags_session_id"), table_name="professional_help_flags"
-    )
+    # Sin drop_index: MySQL no deja borrar un índice que usa una clave foránea (error 1553).
+    # Los índices se van con la tabla.
     op.drop_table("professional_help_flags")
