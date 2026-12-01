@@ -3,40 +3,49 @@
 import hmac
 from typing import Annotated
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Cookie, Depends, Header, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.db.models import User, VoiceSession
+from app.db.models import User, VoiceSession, utcnow
 from app.db.session import get_db
+from app.services.auth_tokens import SESSION_COOKIE, resolve_session
 
 DbSession = Annotated[Session, Depends(get_db)]
+SessionCookie = Annotated[str | None, Cookie(alias=SESSION_COOKIE)]
 
 
 def get_current_user(
     db: DbSession,
     settings: Annotated[Settings, Depends(get_settings)],
+    session_token: SessionCookie = None,
     x_dev_user_email: Annotated[str | None, Header()] = None,
     x_dev_token: Annotated[str | None, Header()] = None,
 ) -> User:
-    """TEMPORAL hasta el ADR de autenticación.
+    """El usuario de la cookie de sesión (ADR-004).
 
-    Con ALLOW_DEV_AUTH=true, identifica al usuario por la cabecera X-Dev-User-Email y lo
-    crea si no existe. Si DEV_AUTH_TOKEN tiene valor, exige además la cabecera X-Dev-Token, y
-    si DEV_AUTH_ALLOWED_EMAILS tiene valor, solo acepta esos emails.
-    Sirve para el spike; nunca debe usarse con usuarios reales.
+    Sin cookie y con ALLOW_DEV_AUTH=true, se usa el login de prueba (hasta SSA-24).
     """
-    if not settings.allow_dev_auth:
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail="Autenticación pendiente (ver ADR de autenticación)",
-        )
-    if not x_dev_user_email:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Falta X-Dev-User-Email"
-        )
+    if session_token:
+        user = resolve_session(db, session_token)
+        if user is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sesión caducada")
+        return user
+    if settings.allow_dev_auth and x_dev_user_email:
+        return _dev_user(db, settings, x_dev_user_email, x_dev_token)
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Inicia sesión")
 
+
+def _dev_user(
+    db: Session, settings: Settings, x_dev_user_email: str, x_dev_token: str | None
+) -> User:
+    """TEMPORAL hasta SSA-24: login de prueba con la cabecera X-Dev-User-Email.
+
+    Lo crea si no existe. Si DEV_AUTH_TOKEN tiene valor, exige además la cabecera X-Dev-Token,
+    y si DEV_AUTH_ALLOWED_EMAILS tiene valor, solo acepta esos emails. El usuario se da por
+    verificado: la lista de emails ya dice que es de confianza. Nunca con usuarios reales.
+    """
     # Un DEV_AUTH_TOKEN vacío (como en el .env local) equivale a no exigir token.
     expected = settings.dev_auth_token.get_secret_value() if settings.dev_auth_token else ""
     if expected:
@@ -55,6 +64,7 @@ def get_current_user(
             email=email,
             display_name=display_name or email.split("@")[0].capitalize(),
             is_adult_confirmed=True,
+            email_verified_at=utcnow(),
         )
         db.add(user)
         db.commit()
@@ -62,10 +72,26 @@ def get_current_user(
         # Permite corregir el nombre de un usuario que ya existía, cambiando solo el .env.
         user.display_name = display_name
         db.commit()
+    if user.email_verified_at is None:
+        user.email_verified_at = utcnow()
+        db.commit()
     return user
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+def get_verified_user(user: CurrentUser) -> User:
+    """Sin email verificado no se puede empezar una sesión de voz (ADR-004, regla 7)."""
+    if user.email_verified_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Verifica tu email para empezar una sesión",
+        )
+    return user
+
+
+VerifiedUser = Annotated[User, Depends(get_verified_user)]
 
 
 def load_session(db: Session, session_id: str) -> VoiceSession:

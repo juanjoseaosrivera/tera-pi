@@ -39,6 +39,7 @@ from app.db.models import Base, User, VoiceSession  # noqa: E402
 from app.db.session import get_db  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services import passwords  # noqa: E402
+from app.services.email import EmailMessage, get_email_sender  # noqa: E402
 
 TOOL_HEADERS = {"X-Tool-Secret": "test-tool-secret"}
 # Lo que envía el navegador desde el frontend (ADR-004, regla 2).
@@ -49,6 +50,25 @@ FRONTEND_HEADERS = {"Origin": "http://localhost:4200"}
 def _no_pwned_passwords_network(monkeypatch):
     """Los tests nunca llaman a Pwned Passwords: por defecto, ninguna contraseña está filtrada."""
     monkeypatch.setattr(passwords, "_fetch_range", lambda prefix: "")
+
+
+class FakeEmailSender:
+    """Guarda los emails en una lista en lugar de enviarlos."""
+
+    def __init__(self) -> None:
+        self.sent: list[EmailMessage] = []
+
+    def send(self, message: EmailMessage) -> None:
+        self.sent.append(message)
+
+
+@pytest.fixture(autouse=True)
+def outbox():
+    """Los tests nunca envían emails: los recoge un sender falso."""
+    sender = FakeEmailSender()
+    app.dependency_overrides[get_email_sender] = lambda: sender
+    yield sender.sent
+    app.dependency_overrides.pop(get_email_sender, None)
 
 
 @pytest.fixture
@@ -72,9 +92,10 @@ def db_session():
 @pytest.fixture
 def client(db_session: Session):
     app.dependency_overrides[get_db] = lambda: db_session
-    with TestClient(app) as c:
+    # HTTPS: la cookie de sesión es Secure y httpx no la envía por http.
+    with TestClient(app, base_url="https://testserver") as c:
         yield c
-    app.dependency_overrides.clear()
+    app.dependency_overrides.pop(get_db, None)
 
 
 @pytest.fixture

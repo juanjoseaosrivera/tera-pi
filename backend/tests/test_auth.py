@@ -1,13 +1,15 @@
 """Registro de usuarios (ADR-004, SSA-22)."""
 
 import hashlib
+import re
 import unicodedata
+from datetime import timedelta
 
 import httpx
 import pytest
 from sqlalchemy import select
 
-from app.db.models import Consent, ConsentKind, User
+from app.db.models import AuthToken, AuthTokenKind, Consent, ConsentKind, User, utcnow
 from app.services import passwords
 from tests.conftest import FRONTEND_HEADERS
 
@@ -31,6 +33,12 @@ def sign_up_body(**overrides) -> dict:
 def sign_up(client, **overrides):
     return client.post(
         "/api/auth/registro", json=sign_up_body(**overrides), headers=FRONTEND_HEADERS
+    )
+
+
+def login(client, email="laura@example.com", password=GOOD_PASSWORD):
+    return client.post(
+        "/api/auth/login", json={"email": email, "password": password}, headers=FRONTEND_HEADERS
     )
 
 
@@ -213,3 +221,106 @@ def test_hash_uses_nfc_so_composed_and_decomposed_match():
 
 def test_verify_password_rejects_broken_hash():
     assert passwords.verify_password("no-es-un-hash", GOOD_PASSWORD) is False
+
+
+# --- Email de verificación (pasos 3 y 4) ----------------------------------------
+
+
+def token_from(message) -> str:
+    match = re.search(r"#token=(\S+)", message.text)
+    assert match, message.text
+    return match.group(1)
+
+
+def verify(client, token):
+    return client.post("/api/auth/verificar-email", json={"token": token}, headers=FRONTEND_HEADERS)
+
+
+def test_sign_up_sends_verification_email(client, outbox):
+    sign_up(client)
+
+    (message,) = outbox
+    assert message.to == "laura@example.com"
+    assert "http://localhost:4200/verificar#token=" in message.text
+    assert GOOD_PASSWORD not in message.text
+
+
+def test_verification_token_is_stored_only_as_hash(client, db_session, outbox):
+    sign_up(client)
+    token = token_from(outbox[0])
+
+    stored = db_session.scalar(select(AuthToken))
+    assert stored.kind == AuthTokenKind.VERIFY_EMAIL
+    assert stored.token_hash == hashlib.sha256(token.encode()).hexdigest()
+    assert stored.expires_at - stored.created_at == timedelta(hours=24)
+
+
+def test_verification_link_works_once(client, db_session, outbox):
+    sign_up(client)
+    token = token_from(outbox[0])
+
+    assert verify(client, token).status_code == 200
+    user = db_session.scalar(select(User))
+    db_session.refresh(user)
+    assert user.email_verified_at is not None
+
+    again = verify(client, token)
+    assert again.status_code == 400
+    assert "no es válido" in again.json()["detail"]
+
+
+def test_expired_verification_link_is_rejected(client, db_session, outbox):
+    sign_up(client)
+    token = token_from(outbox[0])
+    stored = db_session.scalar(select(AuthToken))
+    stored.expires_at = utcnow() - timedelta(seconds=1)
+    db_session.commit()
+
+    assert verify(client, token).status_code == 400
+    assert db_session.scalar(select(User.email_verified_at)) is None
+
+
+def test_unknown_verification_link_is_rejected(client):
+    assert verify(client, "no-existe").status_code == 400
+
+
+def test_existing_email_gets_notice_not_verification(client, outbox):
+    sign_up(client)
+    outbox.clear()
+    sign_up(client, nombre="Otra")
+
+    (message,) = outbox
+    assert message.to == "laura@example.com"
+    assert "ya tienes una" in message.text
+    assert "Hola, Laura" in message.text
+    assert "#token=" not in message.text
+
+
+def test_resend_verification_needs_login(client):
+    response = client.post("/api/auth/reenviar-verificacion", json={}, headers=FRONTEND_HEADERS)
+    assert response.status_code == 401
+
+
+def test_resend_verification_limit_three_per_hour(client, outbox):
+    sign_up(client)
+    login(client)
+    outbox.clear()
+
+    for _ in range(4):
+        response = client.post("/api/auth/reenviar-verificacion", json={}, headers=FRONTEND_HEADERS)
+        assert response.status_code == 202
+    # El del registro cuenta: 3 en la última hora en total.
+    assert len(outbox) == 2
+    # Solo vale el último enlace.
+    assert verify(client, token_from(outbox[0])).status_code == 400
+    assert verify(client, token_from(outbox[1])).status_code == 200
+
+
+def test_resend_verification_skips_verified_user(client, outbox):
+    sign_up(client)
+    verify(client, token_from(outbox[0]))
+    login(client)
+    outbox.clear()
+
+    client.post("/api/auth/reenviar-verificacion", json={}, headers=FRONTEND_HEADERS)
+    assert outbox == []

@@ -7,7 +7,7 @@ privado y las variables dinámicas con la memoria de sesiones anteriores.
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel
 
-from app.api.deps import CurrentUser, DbSession
+from app.api.deps import DbSession, VerifiedUser
 from app.db.models import VoiceSession
 from app.services import elevenlabs
 from app.services.memory import build_dynamic_variables
@@ -22,7 +22,7 @@ class StartSessionResponse(BaseModel):
 
 
 @router.post("", response_model=StartSessionResponse, status_code=status.HTTP_201_CREATED)
-def start_session(db: DbSession, user: CurrentUser) -> StartSessionResponse:
+def start_session(db: DbSession, user: VerifiedUser) -> StartSessionResponse:
     session = VoiceSession(user_id=user.id)
     db.add(session)
     db.flush()  # asigna el id sin confirmar todavía

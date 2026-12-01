@@ -19,8 +19,13 @@ from app.db.models import (
     utcnow,
 )
 from app.services import elevenlabs
-from tests.conftest import TOOL_HEADERS
+from tests.conftest import FRONTEND_HEADERS, TOOL_HEADERS
 from tests.test_core import sign
+
+
+def post_session(client, headers):
+    """POST /api/sesiones como lo hace el navegador: con Origin y cuerpo JSON (ADR-004)."""
+    return client.post("/api/sesiones", json={}, headers={**FRONTEND_HEADERS, **headers})
 
 
 def test_health(client):
@@ -33,7 +38,7 @@ def test_health(client):
 
 def test_start_session_returns_signed_url_and_memory(client, db_session, monkeypatch):
     monkeypatch.setattr(elevenlabs, "get_signed_url", lambda: "wss://example/signed")
-    response = client.post("/api/sesiones", headers={"X-Dev-User-Email": "Laura@Example.com"})
+    response = post_session(client, {"X-Dev-User-Email": "Laura@Example.com"})
 
     assert response.status_code == 201
     body = response.json()
@@ -56,9 +61,9 @@ def test_start_session_includes_previous_memory(client, db_session, voice_sessio
     db_session.add(MemoryFact(user_id=voice_session.user_id, fact="Trabaja de noche"))
     db_session.commit()
 
-    variables = client.post(
-        "/api/sesiones", headers={"X-Dev-User-Email": "laura@example.com"}
-    ).json()["dynamic_variables"]
+    variables = post_session(client, {"X-Dev-User-Email": "laura@example.com"}).json()[
+        "dynamic_variables"
+    ]
 
     assert variables["es_primera_sesion"] == "no"
     assert "estrés en el trabajo" in variables["resumen_previo"]
@@ -69,14 +74,14 @@ def test_start_session_includes_previous_memory(client, db_session, voice_sessio
 
 
 def test_start_session_requires_user(client):
-    assert client.post("/api/sesiones").status_code == 401
+    assert client.post("/api/sesiones", json={}, headers=FRONTEND_HEADERS).status_code == 401
 
 
 def test_start_session_lists_due_scales(client, db_session, voice_session, monkeypatch):
     monkeypatch.setattr(elevenlabs, "get_signed_url", lambda: "wss://example/signed")
     headers = {"X-Dev-User-Email": "laura@example.com"}
 
-    first = client.post("/api/sesiones", headers=headers).json()["dynamic_variables"]
+    first = post_session(client, headers).json()["dynamic_variables"]
     assert first["escalas_pendientes"] == "PHQ-9, GAD-7"
 
     # PHQ-9 hecho hace 3 días: no toca. GAD-7 hecho hace 20 días: toca otra vez.
@@ -93,7 +98,7 @@ def test_start_session_lists_due_scales(client, db_session, voice_session, monke
         )
     db_session.commit()
 
-    later = client.post("/api/sesiones", headers=headers).json()["dynamic_variables"]
+    later = post_session(client, headers).json()["dynamic_variables"]
     assert later["escalas_pendientes"] == "GAD-7"
 
 
@@ -102,9 +107,9 @@ def test_dev_auth_allowlist(client, monkeypatch):
     settings = get_settings()
     monkeypatch.setattr(settings, "dev_auth_allowed_emails", "juanjo@example.com")
 
-    intruso = client.post("/api/sesiones", headers={"X-Dev-User-Email": "otro@example.com"})
+    intruso = post_session(client, {"X-Dev-User-Email": "otro@example.com"})
     assert intruso.status_code == 403
-    permitido = client.post("/api/sesiones", headers={"X-Dev-User-Email": "Juanjo@Example.com"})
+    permitido = post_session(client, {"X-Dev-User-Email": "Juanjo@Example.com"})
     assert permitido.status_code == 201
 
 
@@ -114,19 +119,23 @@ def test_dev_auth_token(client, monkeypatch):
     monkeypatch.setattr(settings, "dev_auth_token", SecretStr("t" * 40))
     email = {"X-Dev-User-Email": "laura@example.com"}
 
-    assert client.post("/api/sesiones", headers=email).status_code == 401
+    assert post_session(client, email).status_code == 401
     bad = {**email, "X-Dev-Token": "x" * 40}
-    assert client.post("/api/sesiones", headers=bad).status_code == 401
+    assert post_session(client, bad).status_code == 401
     good = {**email, "X-Dev-Token": "t" * 40}
-    assert client.post("/api/sesiones", headers=good).status_code == 201
+    assert post_session(client, good).status_code == 201
 
     # Vacío (como en el .env local de ejemplo) = sin token.
     monkeypatch.setattr(settings, "dev_auth_token", SecretStr(""))
-    assert client.post("/api/sesiones", headers=email).status_code == 201
+    assert post_session(client, email).status_code == 201
 
 
 def test_production_requires_dev_auth_allowlist_and_token(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("EMAIL_BACKEND", "scaleway")
+    monkeypatch.setenv("SCALEWAY_SECRET_KEY", "scw-secret")
+    monkeypatch.setenv("SCALEWAY_PROJECT_ID", "project-id")
+    monkeypatch.setenv("FRONTEND_BASE_URL", "https://tera-pi.pygmalion.cloud")
     monkeypatch.setenv("ALLOW_DEV_AUTH", "true")
     monkeypatch.setenv("DEV_AUTH_ALLOWED_EMAILS", "")
     monkeypatch.setenv("DEV_AUTH_TOKEN", "t" * 40)
@@ -210,9 +219,9 @@ def test_reviewed_guideline_is_no_longer_pending(client, db_session, voice_sessi
         json={"session_id": voice_session.id, "pauta_id": done.id, "estado": "done"},
         headers=TOOL_HEADERS,
     )
-    variables = client.post(
-        "/api/sesiones", headers={"X-Dev-User-Email": "laura@example.com"}
-    ).json()["dynamic_variables"]
+    variables = post_session(client, {"X-Dev-User-Email": "laura@example.com"}).json()[
+        "dynamic_variables"
+    ]
     assert "Caminar" not in variables["pautas_pendientes"]
     assert "Leer" in variables["pautas_pendientes"]
 
@@ -386,13 +395,10 @@ def test_webhook_skips_known_memory_facts(client, db_session, voice_session):
 def test_dev_auth_display_name(client, db_session, voice_session, monkeypatch):
     monkeypatch.setattr(elevenlabs, "get_signed_url", lambda: "wss://example/signed")
     headers = {"X-Dev-User-Email": "laura@example.com"}
-    assert (
-        client.post("/api/sesiones", headers=headers).json()["dynamic_variables"]["nombre"]
-        == "Laura"
-    )
+    assert post_session(client, headers).json()["dynamic_variables"]["nombre"] == "Laura"
 
     monkeypatch.setattr(get_settings(), "dev_auth_display_name", "Laurita")
-    variables = client.post("/api/sesiones", headers=headers).json()["dynamic_variables"]
+    variables = post_session(client, headers).json()["dynamic_variables"]
     assert variables["nombre"] == "Laurita"
 
 
@@ -419,9 +425,9 @@ def test_abandoned_session_is_not_previous_memory(client, db_session, voice_sess
     voice_session.summary = "El agente saludó al usuario."
     db_session.commit()
 
-    variables = client.post(
-        "/api/sesiones", headers={"X-Dev-User-Email": "laura@example.com"}
-    ).json()["dynamic_variables"]
+    variables = post_session(client, {"X-Dev-User-Email": "laura@example.com"}).json()[
+        "dynamic_variables"
+    ]
     assert variables["es_primera_sesion"] == "sí"
     assert "saludó" not in variables["resumen_previo"]
 
@@ -469,7 +475,7 @@ def test_save_guideline_allows_repeating_a_reviewed_one(client, db_session, voic
 
 
 def _start(client):
-    return client.post("/api/sesiones", headers={"X-Dev-User-Email": "laura@example.com"}).json()[
+    return post_session(client, {"X-Dev-User-Email": "laura@example.com"}).json()[
         "dynamic_variables"
     ]
 

@@ -121,3 +121,17 @@ def verify_password(password_hash: str, password: str) -> bool:
         return _hasher.verify(password_hash, normalize(password))
     except (VerificationError, InvalidHashError):
         return False
+
+
+def needs_rehash(password_hash: str) -> bool:
+    """True si el hash se hizo con otros parámetros: se rehace al entrar (ADR-004, regla 6)."""
+    return _hasher.check_needs_rehash(password_hash)
+
+
+# Hash de una contraseña que nadie conoce. Cuando el email no existe, se verifica contra él
+# para que la respuesta tarde lo mismo que con una cuenta real (ADR-004, regla 9).
+_DUMMY_HASH = _hasher.hash("tera-pi: hash de prueba para igualar el tiempo de respuesta")
+
+
+def verify_dummy(password: str) -> None:
+    verify_password(_DUMMY_HASH, password)
